@@ -1,6 +1,6 @@
-import FileUploadCard from "@/components/FileUploadCard";
-import PageShell from "@/components/PageShell";
-import { getSessionUser } from "@/lib/auth";
+import FileUploadCard from "@/frontend/components/FileUploadCard";
+import PageShell from "@/frontend/components/PageShell";
+import { getSessionUser } from "@/backend/lib/auth";
 
 const HIGHLIGHTS = [
   "Drag & drop multi-file queue",

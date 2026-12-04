@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import AuthForm from "@/components/AuthForm";
-import PageShell from "@/components/PageShell";
-import { getSessionUser } from "@/lib/auth";
+import AuthForm from "@/frontend/components/AuthForm";
+import PageShell from "@/frontend/components/PageShell";
+import { getSessionUser } from "@/backend/lib/auth";
 
 export const metadata = {
   title: "Create account — DropVault",
