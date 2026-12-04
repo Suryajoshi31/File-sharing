@@ -87,3 +87,44 @@ export async function createAuthenticatedResponse(user, status = 200) {
   const response = NextResponse.json({ user: userPayload }, { status });
   return attachSessionCookie(response, token);
 }
+
+const UNLOCK_COOKIE_PREFIX = "dropvault_unlock_";
+const UNLOCK_DURATION_SECONDS = 60 * 60; // 1 hour
+
+export function getShareUnlockCookieName(shareId) {
+  return `${UNLOCK_COOKIE_PREFIX}${shareId}`;
+}
+
+/** Create a signed short-lived JWT proving the client unlocked a password-protected share. */
+export async function signShareUnlockToken(shareId) {
+  return new SignJWT({ shareId, type: "share_unlock" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${UNLOCK_DURATION_SECONDS}s`)
+    .sign(getSecretKey());
+}
+
+/** Verify whether the current request cookies contain a valid unlock token for shareId. */
+export async function hasShareUnlockCookie(shareId) {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(getShareUnlockCookieName(shareId))?.value;
+  if (!token) return false;
+  try {
+    const { payload } = await jwtVerify(token, getSecretKey());
+    return payload.type === "share_unlock" && payload.shareId === shareId;
+  } catch {
+    return false;
+  }
+}
+
+/** Attach an HTTP-only share unlock cookie to a NextResponse. */
+export function attachShareUnlockCookie(response, shareId, token) {
+  response.cookies.set(getShareUnlockCookieName(shareId), token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: UNLOCK_DURATION_SECONDS,
+  });
+  return response;
+}

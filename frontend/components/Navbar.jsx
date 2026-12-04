@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LogOutIcon, UploadCloudIcon } from "./Icons";
+import { FolderIcon, LogOutIcon, UploadCloudIcon } from "./Icons";
 
 /** Top navigation bar showing brand link and current auth actions. */
 export default function Navbar({ user }) {
@@ -35,6 +35,13 @@ export default function Navbar({ user }) {
       <nav className="flex items-center gap-2.5">
         {user ? (
           <>
+            <Link
+              href="/dashboard"
+              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+            >
+              <FolderIcon className="w-4 h-4" />
+              My Shares
+            </Link>
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-xs font-medium text-slate-700 dark:text-slate-200">
               <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[11px] font-semibold uppercase">
                 {(user.name || user.email || "U")[0]}

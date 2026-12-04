@@ -25,7 +25,7 @@ export default async function Home() {
           </p>
         </div>
 
-        <FileUploadCard />
+        <FileUploadCard isAuthenticated={Boolean(user)} />
 
         <ul className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
           {HIGHLIGHTS.map((item) => (

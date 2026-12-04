@@ -1,10 +1,13 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatBytes, getFileBadge } from "@/frontend/lib/format";
 import {
   CheckIcon,
   CopyIcon,
+  ExternalLinkIcon,
   EyeIcon,
   FileIcon,
   LockIcon,
@@ -29,50 +32,10 @@ const DOWNLOAD_LIMIT_OPTIONS = [
   { value: "10", label: "10 downloads" },
 ];
 
-/** Format a byte count into a human-readable file size string. */
-function formatBytes(bytes) {
-  if (bytes === 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const index = Math.min(
-    Math.floor(Math.log(bytes) / Math.log(1024)),
-    units.length - 1
-  );
-  const value = bytes / Math.pow(1024, index);
-  return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
-}
-
-/** Return a short badge label based on file MIME type or extension. */
-function getFileBadge(file) {
-  const type = file.type || "";
-  if (type.startsWith("image/")) return "IMG";
-  if (type.startsWith("video/")) return "VID";
-  if (type.startsWith("audio/")) return "AUD";
-  if (type === "application/pdf") return "PDF";
-  if (
-    type.includes("zip") ||
-    type.includes("tar") ||
-    type.includes("compressed")
-  ) {
-    return "ZIP";
-  }
-  const ext = file.name.split(".").pop();
-  return ext && ext.length <= 4 ? ext.toUpperCase() : "FILE";
-}
-
-/** Generate a short client-side preview ID for the UI-only share link. */
-function generatePreviewId() {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  let result = "";
-  for (let i = 0; i < 8; i += 1) {
-    result += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return result;
-}
-
-/** Interactive file upload card with drag-and-drop, options, and preview share state. */
-export default function FileUploadCard() {
+/** Interactive file upload card connected to the MongoDB GridFS share API. */
+export default function FileUploadCard({ isAuthenticated = false }) {
   const fileInputRef = useRef(null);
-  const uploadTimerRef = useRef(null);
+  const xhrRef = useRef(null);
   const itemsRef = useRef([]);
 
   const [items, setItems] = useState([]);
@@ -87,6 +50,7 @@ export default function FileUploadCard() {
 
   const [uploadState, setUploadState] = useState("idle"); // "idle" | "uploading" | "done"
   const [progress, setProgress] = useState(0);
+  const [createdShare, setCreatedShare] = useState(null);
   const [shareUrl, setShareUrl] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -96,8 +60,8 @@ export default function FileUploadCard() {
 
   useEffect(() => {
     return () => {
-      if (uploadTimerRef.current) {
-        clearInterval(uploadTimerRef.current);
+      if (xhrRef.current) {
+        xhrRef.current.abort();
       }
       itemsRef.current.forEach((item) => {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -122,6 +86,11 @@ export default function FileUploadCard() {
       if (nextItems.length >= MAX_FILES) {
         rejected.push(`Maximum of ${MAX_FILES} files allowed per share.`);
         break;
+      }
+
+      if (file.size <= 0) {
+        rejected.push(`"${file.name}" is empty and cannot be uploaded.`);
+        continue;
       }
 
       if (file.size > MAX_FILE_SIZE_BYTES) {
@@ -179,13 +148,14 @@ export default function FileUploadCard() {
   }
 
   function handleReset() {
-    if (uploadTimerRef.current) {
-      clearInterval(uploadTimerRef.current);
-      uploadTimerRef.current = null;
+    if (xhrRef.current) {
+      xhrRef.current.abort();
+      xhrRef.current = null;
     }
     clearAll();
     setUploadState("idle");
     setProgress(0);
+    setCreatedShare(null);
     setShareUrl("");
     setCopied(false);
     setPassword("");
@@ -226,24 +196,64 @@ export default function FileUploadCard() {
 
     setError("");
     setUploadState("uploading");
-    setProgress(8);
+    setProgress(2);
 
-    // Simulated progress for UI preview until backend upload API is wired up.
-    uploadTimerRef.current = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(uploadTimerRef.current);
-          uploadTimerRef.current = null;
-          const origin =
-            typeof window !== "undefined" ? window.location.origin : "";
-          setShareUrl(`${origin}/share/${generatePreviewId()}`);
-          setUploadState("done");
-          return 100;
-        }
-        const increment = Math.floor(Math.random() * 18) + 10;
-        return Math.min(prev + increment, 100);
-      });
-    }, 180);
+    const formData = new FormData();
+    items.forEach((item) => formData.append("files", item.file));
+    formData.append("expiration", expiration);
+    formData.append("downloadLimit", downloadLimit);
+    if (passwordEnabled && password.trim()) {
+      formData.append("password", password.trim());
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhrRef.current = xhr;
+    xhr.open("POST", "/api/shares");
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const pct = Math.min(Math.round((event.loaded / event.total) * 95), 95);
+        setProgress(Math.max(pct, 5));
+      }
+    };
+
+    xhr.onload = () => {
+      xhrRef.current = null;
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        data = {};
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && data?.share?.shareId) {
+        const origin =
+          typeof window !== "undefined" ? window.location.origin : "";
+        setProgress(100);
+        setCreatedShare(data.share);
+        setShareUrl(`${origin}/share/${data.share.shareId}`);
+        setUploadState("done");
+      } else {
+        setError(data?.error || "Upload failed. Please try again.");
+        setUploadState("idle");
+        setProgress(0);
+      }
+    };
+
+    xhr.onerror = () => {
+      xhrRef.current = null;
+      setError("Network error while uploading files.");
+      setUploadState("idle");
+      setProgress(0);
+    };
+
+    xhr.onabort = () => {
+      xhrRef.current = null;
+      setUploadState("idle");
+      setProgress(0);
+    };
+
+    xhr.send(formData);
   }
 
   async function handleCopyLink() {
@@ -257,7 +267,7 @@ export default function FileUploadCard() {
     }
   }
 
-  if (uploadState === "done") {
+  if (uploadState === "done" && createdShare) {
     const expiryLabel =
       EXPIRATION_OPTIONS.find((opt) => opt.value === expiration)?.label ||
       expiration;
@@ -275,9 +285,11 @@ export default function FileUploadCard() {
             Your files are ready to share
           </h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {items.length} {items.length === 1 ? "file" : "files"} (
-            {formatBytes(totalSize)}) &middot; Expires in {expiryLabel} &middot;{" "}
-            {limitLabel}
+            {createdShare.files.length}{" "}
+            {createdShare.files.length === 1 ? "file" : "files"} (
+            {formatBytes(createdShare.totalSize)}) &middot; Expires in{" "}
+            {expiryLabel} &middot; {limitLabel}
+            {createdShare.passwordProtected ? " · Password protected" : ""}
           </p>
 
           <div className="mt-6 w-full flex flex-col sm:flex-row gap-2">
@@ -308,18 +320,30 @@ export default function FileUploadCard() {
             </button>
           </div>
 
-          <div className="mt-4 w-full rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 text-left">
-            UI Preview: This link is simulated locally. Connect an upload API
-            and storage bucket to persist files and enable downloads.
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-sm">
+            <Link
+              href={`/share/${createdShare.shareId}`}
+              className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+            >
+              <ExternalLinkIcon className="w-4 h-4" />
+              Open share page
+            </Link>
+            {isAuthenticated && (
+              <Link
+                href="/dashboard"
+                className="font-medium text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+              >
+                Manage in My Shares
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={handleReset}
+              className="font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+            >
+              Upload more files
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleReset}
-            className="mt-6 text-sm font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-          >
-            Upload more files
-          </button>
         </div>
       </section>
     );
@@ -380,7 +404,7 @@ export default function FileUploadCard() {
         </p>
       </div>
 
-      {/* Validation Error */}
+      {/* Validation / Upload Error */}
       {error && (
         <div
           role="alert"
@@ -428,7 +452,7 @@ export default function FileUploadCard() {
                     <div className="w-10 h-10 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex flex-col items-center justify-center shrink-0">
                       <FileIcon className="w-4 h-4" />
                       <span className="text-[9px] font-bold leading-none mt-0.5">
-                        {getFileBadge(item.file)}
+                        {getFileBadge(item.file.name, item.file.type)}
                       </span>
                     </div>
                   )}
@@ -540,6 +564,7 @@ export default function FileUploadCard() {
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
                 className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
               >
                 <EyeIcon off={showPassword} className="w-4 h-4" />
@@ -554,7 +579,11 @@ export default function FileUploadCard() {
         {uploadState === "uploading" ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-              <span>Preparing share link...</span>
+              <span>
+                {progress >= 95
+                  ? "Saving to MongoDB storage..."
+                  : "Uploading files..."}
+              </span>
               <span>{progress}%</span>
             </div>
             <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
