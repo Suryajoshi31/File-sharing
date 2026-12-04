@@ -44,8 +44,6 @@ file-sharing-app/
 └── README.md
 ```
 
-*The structure may vary depending on your implementation.*
-
 ## ⚙️ Getting Started
 
 Follow these instructions to run the project locally.
